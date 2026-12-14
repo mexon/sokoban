@@ -2,7 +2,10 @@
 Vision-basiertes Sokoban mit Petoi - Hauptprogramm.
 
 Simulation (ohne Hardware):
-    python main.py
+    python main.py                 # Playground BFS + robot simulation
+    python main.py --record        # Auto-record each run (V toggles recording)
+    python main.py --mode bfs      # Lightweight plan animation
+    python main.py --mode sim      # Original stacking simulation
 Echte Kamera, Petoi nur simuliert ausgeben (Dry-Run):
     python main.py --mode real --camera 0
 Echte Kamera + echter Petoi:
@@ -29,7 +32,10 @@ from core.visualize import compose, draw_camera_overlay, draw_map
 
 def parse_args():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--mode", choices=["sim", "real"], default="sim")
+    ap.add_argument("--mode", choices=["playground", "bfs", "sim", "real"], default="playground")
+    ap.add_argument("--level", help="Playground JSON file with bot, boxes, goals, walls")
+    ap.add_argument("--headless", action="store_true", help="Print the Playground plan without a window")
+    ap.add_argument("--max-states", type=int, default=100000, help="Playground BFS state limit per rescue budget")
     ap.add_argument("--camera", type=int, default=cfg.CAMERA_INDEX)
     ap.add_argument("--port", default=cfg.PETOI_PORT, help="serieller Port des Petoi")
     ap.add_argument("--seed", type=int, default=None, help="Zufallsszenario (Simulation)")
@@ -73,6 +79,14 @@ class RealCamera:
 
 def main():
     args = parse_args()
+    if args.mode in ("playground", "bfs"):
+        if args.port or args.speed <= 0 or args.max_states < 1:
+            raise SystemExit("Playground is simulation only. Omit --port and use positive speed and max-states.")
+        if args.mode == "playground":
+            from playground_robots import run
+        else:
+            from playground_view import run
+        return run(args)
     sim = None
     if args.mode == "sim":
         from sim.simulator import SimWorld
