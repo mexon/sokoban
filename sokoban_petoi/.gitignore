@@ -1,0 +1,7 @@
+__pycache__/
+logs/
+results/
+markers/
+camera_calib.npz
+.idea/
+venv/
