@@ -3,6 +3,7 @@ Vision-basiertes Sokoban mit Petoi - Hauptprogramm.
 
 Simulation (ohne Hardware):
     python main.py                 # Playground BFS + robot simulation
+    python main.py --edit          # Edit initial positions before solving
     python main.py --record        # Auto-record each run (V toggles recording)
     python main.py --mode bfs      # Lightweight plan animation
     python main.py --mode sim      # Original stacking simulation
@@ -33,9 +34,10 @@ from core.visualize import compose, draw_camera_overlay, draw_map
 def parse_args():
     ap = argparse.ArgumentParser()
     ap.add_argument("--mode", choices=["playground", "bfs", "sim", "real"], default="playground")
-    ap.add_argument("--level", help="Playground JSON file with bot, boxes, goals, walls")
+    ap.add_argument("--level", help="Playground JSON file with bot, boxes and goals")
+    ap.add_argument("--edit", action="store_true", help="Open the rail layout editor before running BFS")
     ap.add_argument("--headless", action="store_true", help="Print the Playground plan without a window")
-    ap.add_argument("--max-states", type=int, default=100000, help="Playground BFS state limit per rescue budget")
+    ap.add_argument("--max-states", type=int, default=None, help="Override automatic Playground BFS state limit per search")
     ap.add_argument("--camera", type=int, default=cfg.CAMERA_INDEX)
     ap.add_argument("--port", default=cfg.PETOI_PORT, help="serieller Port des Petoi")
     ap.add_argument("--seed", type=int, default=None, help="Zufallsszenario (Simulation)")
@@ -79,8 +81,16 @@ class RealCamera:
 
 def main():
     args = parse_args()
+    if args.edit:
+        if args.mode not in ("playground", "bfs") or args.headless or args.port:
+            raise SystemExit("--edit requires graphical Playground or BFS mode without --port")
+        from playground_bfs import load_level
+        from playground_editor import edit
+        args.custom = edit(load_level(args.level,args.seed))
+        if args.custom is None:
+            return
     if args.mode in ("playground", "bfs"):
-        if args.port or args.speed <= 0 or args.max_states < 1:
+        if args.port or args.speed <= 0 or (args.max_states is not None and args.max_states < 1):
             raise SystemExit("Playground is simulation only. Omit --port and use positive speed and max-states.")
         if args.mode == "playground":
             from playground_robots import run

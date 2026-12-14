@@ -10,34 +10,46 @@ import cv2
 import numpy as np
 
 import config
-from core.controller import WaypointFollower, bearing_deg
+from core.controller import WaypointFollower, bearing_deg, align_command
 from core.detection import MarkerDetector
 from core.mapping import WorldMapper, WorldTracker, ObjectPose
 from core.task import SokobanTask
 from core.planner import build_grid, plan_path
 from sim.simulator import SimWorld
-from playground_bfs import HOME, load_level, solve
+from playground_bfs import HOME, load_level
+from playground_ui import prepare, visible
 from playground_schedule import schedule
 from playground_view import board, pixel, label, BLUE, PURPLE, GREEN, ORANGE, INK, MUTED
 
-STEP = 30  # cm per half-segment, with one step of free perimeter
+from playground_scale import STEP, PX, RADIUS, PITCH, configure, world, screen
+from playground_view import draw_petoi, zoom_field
 DT = .1
-
-
-def world(p):
-    return ((p[0]+1)*STEP, (9-p[1])*STEP)
-
-
-def screen(x,y):
-    return pixel((x/STEP-1, 9-y/STEP))
 
 
 class RescueTask(SokobanTask):
     def _obstacles(self, tracker, exclude=()):
-        return super()._obstacles(tracker, exclude) + self.walls
+        return super()._obstacles(tracker, exclude) + self.reserved_path
 
 
 class PlaygroundWorld(SimWorld):
+    def _draw_marker(self,img,mid,x,y,th):
+        c = self.cfg
+        old = c.MARKER_SIZE_CM
+        try:
+            if mid in c.CYLINDER_IDS:
+                # SimWorld expands the black square by 1.5 for the white margin.
+                c.MARKER_SIZE_CM = c.CYLINDER_TAG_CM / 1.5
+            elif mid == c.ID_PETOI:
+                c.MARKER_SIZE_CM = 5.6
+            elif mid == c.ID_POCKETBOT:
+                c.MARKER_SIZE_CM = 2.6
+            super()._draw_marker(img,mid,x,y,th)
+        finally:
+            c.MARKER_SIZE_CM = old
+
+    def _circle(self,img,x,y,r,color):
+        super()._circle(img,x,y,self.cfg.CYLINDER_RADIUS,color)
+
     def _poly(self, img, pts_world, color):
         if color == (190, 190, 185):
             img[:] = self.background
@@ -49,11 +61,10 @@ class Session:
     def __init__(self, level, plan, seed):
         self.level, self.plan = level, plan
         c = SimpleNamespace(**{k: v for k,v in vars(config).items() if k.isupper()})
-        c.FIELD_W, c.FIELD_H = w,h = 8*STEP, 10*STEP
+        configure(c)
+        w,h = c.FIELD_W,c.FIELD_H
         c.CORNER_MARKERS = {40:(0,0),41:(w,0),42:(w,h),43:(0,h)}
         c.SIM_POCKETBOT_MOVES = False
-        c.SIM_PX_PER_CM = 3
-        c.MARKER_SIZE_CM = 7
         c.SIM_IMAGE_NOISE = 0
         c.SIM_DT = DT
         self.ids = dict(zip(sorted(level.boxes), c.CYLINDER_IDS))
@@ -65,7 +76,6 @@ class Session:
         self.sim = sim = PlaygroundWorld(c, seed=seed if seed is not None else 1, scenario=scenario)
         sim.cyl = {mid: dict(x=world(p)[0], y=world(p)[1], theta=0, state="floor")
                    for p,mid in self.ids.items()}
-        self.walls = [(*world(p), c.CYLINDER_RADIUS) for p in level.walls]
         self.base = board(level,plan,seed)
         corners = [(0,0),(6,0),(6,8),(0,8)]
         transform = cv2.getPerspectiveTransform(np.float32(list(map(pixel,corners))),
@@ -93,7 +103,7 @@ class Session:
         # One shared physics, camera and tracker update per simulation frame.
         if self.parallel is not None:
             pb = (sim.pb["x"], sim.pb["y"])
-            if math.dist(pb, sim.petoi[:2]) < 32:
+            if math.dist(pb, sim.petoi[:2]) < sim.cfg.CARRY_RADIUS + math.hypot(*sim.cfg.POCKETBOT_SIZE)/2 + 2:
                 self.pb_phase = "WAIT"
             elif next(self.parallel, False):
                 self.overlap += 1
@@ -110,18 +120,17 @@ class Session:
 
     def rescue(self, src, dst):
         sim,c = self.sim,self.sim.cfg
-        if dst in self.ids or dst in self.level.goals:
+        if dst in self.ids or dst == self.bot:
             return False
         c.SOURCE_CYLINDER_ID = self.ids[src]
         # Supply an empty rail location to the original placement controller.
         c.TARGET_CYLINDER_ID = -1
         task = RescueTask(c,sim)
-        task.walls = self.walls
         start = sim.t
         print("Rescue",src,"->",dst,flush=True)
         while not task.finished and sim.t-start < c.TASK_TIMEOUT:
             self.tick()
-            task.walls = self.walls + [p for segment in self.reserved for p in segment]
+            task.reserved_path = [p for segment in self.reserved for p in segment]
             self.tracker.objects[-1] = ObjectPose(-1,"cylinder",*world(dst),0,sim.t)
             task.step(self.tracker,sim.t)
             self.phase = task.state
@@ -153,7 +162,21 @@ class Session:
             yield
         self.path = []
         sim.set_motion("stop")
-        return follower.done
+        if not follower.done:
+            return False
+        # Park parallel to the top edge so the extended claw clears the paper.
+        self.phase = "PARK"
+        start = sim.t
+        while sim.t-start < 12:
+            self.tick()
+            pose = self.tracker.get(c.ID_PETOI,sim.t,c.LOST_TIMEOUT)
+            cmd = align_command(c,pose,0) if pose else "stop"
+            sim.set_motion(cmd or "stop")
+            yield
+            if cmd is None:
+                return True
+        sim.set_motion("stop")
+        return False
 
     def rail(self, dst, push=None):
         sim = self.sim
@@ -165,7 +188,7 @@ class Session:
         gap = sim.cfg.POCKETBOT_SIZE[0]/2 + sim.cfg.CYLINDER_RADIUS
         phases = [(0,STEP)] if push is None else [(0,2*STEP-gap),(2*STEP-gap,STEP)]
         for lo,hi in phases:
-            n = math.ceil(abs(hi-lo)/3)
+            n = math.ceil(abs(hi-lo)/(sim.cfg.SIM_POCKETBOT_SPEED*DT))
             for i in range(1,n+1):
                 travel = lo+(hi-lo)*i/n
                 def at(distance):
@@ -253,7 +276,9 @@ class Session:
             pts = np.int32(corners)
             cv2.polylines(cam,[pts],True,GREEN,2)
             label(cam,str(mid),*pts[0],.5,INK,2)
-        view[82:682,18:510] = cv2.resize(cam,(492,600),interpolation=cv2.INTER_AREA)
+        height = round(492*cam.shape[0]/cam.shape[1])
+        view[154:154+height,18:510] = cv2.resize(cam,(492,height),interpolation=cv2.INTER_AREA)
+        label(view,f"Rails   {4*PITCH:g} x {3*PITCH:g} cm      Grid   {PITCH:g} x {PITCH:g} cm",24,123,.55,MUTED)
         field = self.base[:,:640].copy()
         if self.rail_path:
             pts = np.int32([screen(*p) for p in self.rail_path])
@@ -262,22 +287,20 @@ class Session:
             pts = np.int32([screen(*p) for p in self.path])
             cv2.polylines(field,[pts],False,(148,177,255),6,cv2.LINE_AA)
         x,y,theta = sim.petoi
-        grip = screen(*sim.gripper_xy())
-        cv2.line(field,screen(x,y),grip,PURPLE,10,cv2.LINE_AA)
-        for pos,color,name in [((x,y,theta),PURPLE,"P"),((sim.pb["x"],sim.pb["y"],sim.pb["theta"]),BLUE,"B")]:
-            u,v = screen(*pos[:2])
-            angle = math.radians(pos[2])
-            tip = (u+round(25*math.cos(angle)),v-round(25*math.sin(angle)))
-            cv2.circle(field,(u,v),17,color,-1,cv2.LINE_AA)
-            cv2.line(field,(u,v),tip,color,6,cv2.LINE_AA)
-            label(field,name,u-7,v+7,.61,(255,255,255),2)
+        dog = screen(x,y)
+        draw_petoi(field,dog,math.radians(theta))
+        u,v = screen(sim.pb["x"],sim.pb["y"])
+        r = round(PX*sim.cfg.POCKETBOT_SIZE[0]/2)
+        cv2.rectangle(field,(u-r,v-r),(u+r,v+r),BLUE,-1)
+        label(field,"B",u-6,v+6,.52,(255,255,255),2)
         for cy in sim.cyl.values():
             pt = screen(cy["x"],cy["y"])
-            cv2.circle(field,pt,13,ORANGE,-1,cv2.LINE_AA)
-        view[80:760,680:1224] = cv2.resize(field,(544,680),interpolation=cv2.INTER_AREA)
+            cv2.circle(field,pt,round(PX*RADIUS),ORANGE,-1,cv2.LINE_AA)
+        view[80:760,680:1224] = cv2.resize(zoom_field(field,dog),(544,680))
         label(view,f"Time   {sim.t:.1f} s       Action   {self.step}/{len(self.plan.moves)}",24,714,.56,INK,2)
-        label(view,f"Petoi   {sim.action or sim.motion}      Collisions   {sim.collisions}",24,744,.52)
-        label(view,"Space  Pause    R  Reset    N  Replay    S  Screenshot    V  Record / stop    Q  Quit",24,783,.46,MUTED)
+        action = sim.action or sim.motion
+        label(view,f"Petoi   {action}      Collisions   {sim.collisions}",24,744,.52)
+        label(view,"Space  Pause    E  Edit    R  Reset    N  Replay    S  Shot    V  Record    Q  Quit",24,783,.46,MUTED)
         label(view,"P   Petoi",530,140,.49,PURPLE,2)
         label(view,"B   PocketBot",530,176,.46,BLUE,2)
         label(view,"Cylinder",530,230,.46,ORANGE,2)
@@ -286,8 +309,11 @@ class Session:
         label(view,f"{self.plan.examined:,} states",530,382,.44)
         count = sum(m.kind=="rescue" for m in self.plan.moves)
         label(view,f"{count} rescues",530,412,.44)
-        label(view,f"{len(self.plan.moves)-count} pushes",530,442,.44)
-        label(view,"RAIL GOALS",530,508,.44,INK,2)
+        inward = sum(m.inward for m in self.plan.moves)
+        label(view,f"{len(self.plan.moves)-count} bot pushes",530,442,.44)
+        label(view,f"Rescue LB: {self.plan.rescue_lower_bound}",530,472,.44,MUTED)
+        label(view,f"incl. {inward} edge",530,508,.44,INK,2)
+        label(view,f"{self.plan.steps} bot steps",530,535,.44,INK,2)
         label(view,"PocketBot",530,570,.49,BLUE,2)
         label(view,self.pb_phase,530,596,.48,BLUE,2)
         label(view,"Overlap",530,640,.46,MUTED)
@@ -337,11 +363,17 @@ class Recorder:
 def run(args):
     title = "Playground | Petoi + PocketBot"
     seed = args.seed
+    custom = getattr(args,"custom",None)
     recording = Recorder(args.speed/DT)
     try:
         while True:
-            level = load_level(args.level,seed)
-            plan = solve(level,args.max_states)
+            level = custom or load_level(args.level,seed)
+            prepared = prepare(title,level,args)
+            if prepared is None:
+                return
+            updated, plan = prepared
+            if updated != level:
+                custom = level = updated
             print(plan.status, "BFS states:",plan.examined,"seed:",seed,flush=True)
             for m in plan.moves:
                 print(m.kind,m.src,"->",m.dst)
@@ -374,11 +406,19 @@ def run(args):
                 cv2.imshow(title,preview)
                 delay = 40 if paused or session.result else max(1,round(1000*(DT/args.speed-time.monotonic()+start)))
                 key = cv2.waitKey(delay) & 255
-                if key == ord("q") or cv2.getWindowProperty(title,cv2.WND_PROP_VISIBLE)<1:
+                if key == ord("q") or not visible(title):
                     return
+                if key in (ord("e"),ord("E")):
+                    from playground_editor import edit
+                    updated = edit(level)
+                    if updated is None:
+                        continue
+                    recording.stop()
+                    custom = updated
+                    break
                 if key in (ord("r"),ord("n")):
                     recording.stop()
-                    if key == ord("r") and not args.level:
+                    if key == ord("r") and not args.level and custom is None:
                         seed = random.randrange(1000000)
                     break
                 if key in (ord("v"),ord("V")) and not session.result:

@@ -3,6 +3,7 @@ from dataclasses import replace
 from math import dist
 
 from playground_bfs import RAILS, HOME, reachable, trace
+from playground_scale import BODY, BOT, RADIUS, STEP
 
 
 def approach(move):
@@ -27,8 +28,13 @@ def reroute(rails, boxes, bot, moves):
 
 def schedule(level, moves):
     """Yield (primary action, concurrent pushes) batches in execution order."""
-    rails, boxes, bot = RAILS - level.walls, level.boxes, level.bot
+    boxes, bot = level.boxes, level.bot
     pending = list(moves)
+    # Finish all edge pickups before starting the BFS route.
+    while pending and pending[0].inward:
+        move = pending.pop(0)
+        yield move, []
+        boxes = boxes - {move.src} | {move.dst}
     while pending:
         index = next((i for i,m in enumerate(pending) if m.kind == "rescue"), None)
         if index is None:
@@ -39,7 +45,7 @@ def schedule(level, moves):
         # Bring a rescue forward only if the original pushes still work.
         rest = pending[:index] + pending[index+1:]
         if index:
-            reordered = reroute(rails, boxes, bot, [rescue] + rest)
+            reordered = reroute(RAILS, boxes, bot, [rescue] + rest)
             if reordered is None:
                 m = pending.pop(0)
                 yield m, []
@@ -56,8 +62,10 @@ def schedule(level, moves):
             if dist(p, HOME) > 1.2:
                 return True
             return sum((x-h)*(y-h) for x,y,h in zip(p,rescue.src,HOME)) <= 0
-        safe = {p for p in rails if outside_departure(p) and
-                min(dist(p, rescue.src), dist(p, rescue.dst)) >= 2}
+        # Leave space beside Petoi for the carried cylinder and passing bot.
+        clearance = (BODY[1]/2 + RADIUS + BOT/2) / STEP
+        safe = {p for p in RAILS if outside_departure(p) and
+                min(dist(p, rescue.src), dist(p, rescue.dst)) >= clearance}
         parallel = []
         while bot in safe:
             parents = reachable(bot, safe - boxes)
@@ -71,7 +79,7 @@ def schedule(level, moves):
                     candidates.append((len(walk),i,replace(m,walk=walk)))
             for _,i,m in sorted(candidates):
                 after = boxes - {m.src} | {m.dst}
-                suffix = reroute(rails, after, m.src, rest[:i] + rest[i+1:])
+                suffix = reroute(RAILS, after, m.src, rest[:i] + rest[i+1:])
                 if suffix is not None:
                     parallel.append(m)
                     boxes, bot, rest = after, m.src, suffix

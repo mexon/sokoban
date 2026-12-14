@@ -9,7 +9,9 @@ import cv2
 import numpy as np
 
 from core.planner import GridMap, astar, smooth_path
-from playground_bfs import HOME, load_level, solve
+from playground_bfs import HOME, load_level
+from playground_ui import prepare, visible
+from playground_scale import pixel, PX, PAPER, RADIUS, BOT, BODY, GRIP
 
 WIDTH, HEIGHT = 1000, 804
 INK, MUTED = (54, 39, 23), (112, 100, 85)
@@ -19,15 +21,15 @@ BLUE, ORANGE, GREEN, PURPLE = (201, 104, 29), (34, 137, 233), (106, 147, 13), (1
 def petoi_route(start, end, blocked):
     # Relative units, one rail step = 8 cells. Clearance below half a
     # step leaves an open corridor between any two stationary objects.
-    grid = GridMap(57, 73, 1)
+    grid = GridMap(81, 73, 1)
     def cell(p):
-        return (p[0] * 8 + 4.5, p[1] * 8 + 4.5)
+        return (p[0] * 8 + 28.5, p[1] * 8 + 4.5)
     for p in blocked:
         grid.add_circle(*cell(p), 3.6)
     raw = astar(grid, cell(start), cell(end))
     if not raw:
         raise ValueError("No collision-free Petoi route in this model")
-    return [((x - 4.5) / 8, (y - 4.5) / 8) for x, y in smooth_path(grid, raw)]
+    return [((x - 28.5) / 8, (y - 4.5) / 8) for x, y in smooth_path(grid, raw)]
 
 
 @dataclass
@@ -56,7 +58,7 @@ def animate(level, plan):
             legs.append(Leg("Push", i, bot, others, [a, b]))
             bot = a
         else:
-            blocked = others | level.walls | {bot}
+            blocked = others | {bot}
             legs.append(Leg("Pick up", i, bot, boxes, petoi_route(HOME, a, blocked)))
             legs.append(Leg("Carry", i, bot, others, petoi_route(a, b, blocked)))
             legs.append(Leg("Withdraw", i, bot, others | {b}, petoi_route(b, HOME, blocked)))
@@ -75,10 +77,6 @@ def interpolate(path, fraction):
     return path[-1]
 
 
-def pixel(p):
-    return (68 + round(88 * p[0]), 50 + round(88 * p[1]))
-
-
 def label(img, s, x, y, size=.55, color=INK, weight=1):
     cv2.putText(img, s, (x, y), cv2.FONT_HERSHEY_SIMPLEX, size, color, weight, cv2.LINE_AA)
 
@@ -95,32 +93,49 @@ def board(level, plan, seed):
     xs, ys = centers(0), centers(1)
     if len(xs) != 4 or len(ys) != 5:
         raise ValueError("Expected a 4 x 5 Playground track")
-    margin = round((xs[-1] - xs[0]) / 12)
-    padded = cv2.copyMakeBorder(gray, margin, margin, margin, margin, cv2.BORDER_CONSTANT, value=255)
-    crop = padded[ys[0]:ys[-1]+2*margin, xs[0]:xs[-1]+2*margin]
-    tile = cv2.resize(crop, (616, 792), interpolation=cv2.INTER_AREA)
-    img[6:798, 24:640] = cv2.cvtColor(tile, cv2.COLOR_GRAY2BGR)
-    for i in range(7):
-        label(img, str(i), 63 + i*88, 22, .43, MUTED)
-    for i in range(9):
-        label(img, str(i), 13, 55 + i*88, .43, MUTED)
-    for p in level.walls:
-        x, y = pixel(p)
-        cv2.rectangle(img, (x-19,y-19), (x+19,y+19), MUTED, -1)
-        cv2.drawMarker(img, (x,y), (255,255,255), cv2.MARKER_TILTED_CROSS, 22, 3)
+    img[:,:640] = (220,224,226)
+    w,h = (round(v*PX) for v in PAPER)
+    tile = cv2.resize(cv2.rotate(gray,cv2.ROTATE_90_CLOCKWISE), (w,h), interpolation=cv2.INTER_AREA)
+    x,y = (640-w)//2,(804-h)//2
+    img[y:y+h,x:x+w] = cv2.cvtColor(tile,cv2.COLOR_GRAY2BGR)
     for p in level.goals:
-        cv2.circle(img, pixel(p), 24, GREEN, 6, cv2.LINE_AA)
+        cv2.circle(img, pixel(p), round(PX*RADIUS)+3, GREEN, 3, cv2.LINE_AA)
     img[:, 650:] = (248, 246, 242)
     label(img, "PLAYGROUND", 678, 65, 1.05, INK, 2)
     label(img, "BFS   /   " + ("Corner demo" if seed is None else str(seed)), 680, 99, .54, MUTED)
-    for i, (color, name) in enumerate([(BLUE,"PocketBot"), (PURPLE,"Petoi"), (ORANGE,"Cylinder"), (GREEN,"Goal"), (MUTED,"Obstacle")]):
+    for i, (color, name) in enumerate([(BLUE,"PocketBot"), (PURPLE,"Petoi"), (ORANGE,"Cylinder"), (GREEN,"Goal")]):
         y = 420 + 36*i
         cv2.circle(img, (692,y-5), 9, color, 3 if color == GREEN else -1, cv2.LINE_AA)
         label(img, name, 718, y)
-    for i, text in enumerate(["SPACE   Pause / resume", "R   New layout    N   Replay", "S   Screenshot    Q   Quit"]):
+    for i, text in enumerate(["SPACE   Pause    E   Edit", "R   Reset    N   Replay", "S   Screenshot    Q   Quit"]):
         label(img, text, 680, 670 + 33*i, .51, MUTED)
     label(img, f"{plan.examined:,} states explored", 680, 346, .52, MUTED)
     return img
+
+
+def draw_petoi(img, center, angle):
+    x,y = center
+    f = np.array([math.cos(angle),-math.sin(angle)])
+    side = np.array([-f[1],f[0]])
+    def point(a,b):
+        return tuple(np.rint(center + PX*(a*f+b*side)).astype(int))
+    length,width = BODY[0]/2,BODY[1]/2
+    cv2.line(img,center,point(GRIP,0),PURPLE,7,cv2.LINE_AA)
+    for sign in (-1,1):
+        cv2.line(img,point(GRIP-2,0),point(GRIP,sign*1.5),PURPLE,4,cv2.LINE_AA)
+        for end in (-1,1):
+            cv2.line(img,point(end*(length-1),sign*(width-2)),
+                     point(end*(length-1),sign*(width-.6)),INK,9,cv2.LINE_AA)
+    corners = np.int32([point(i*length,j*(width-1.5)) for i,j in ((1,1),(1,-1),(-1,-1),(-1,1))])
+    cv2.fillConvexPoly(img,corners,PURPLE,cv2.LINE_AA)
+    label(img,"P",x-9,y+9,.83,(255,255,255),2)
+
+
+def zoom_field(img, dog):
+    # Follow the robot outside the paper, retaining the whole rail network.
+    x = max(60,min(160,dog[0]-210))
+    y = max(100,min(180,dog[1]-262))
+    return img[y:y+525,x:x+420]
 
 
 def render(base, leg, fraction, plan, paused):
@@ -139,33 +154,45 @@ def render(base, leg, fraction, plan, paused):
     if len(leg.path) > 1:
         cv2.polylines(img, [np.array(list(map(pixel, leg.path)), np.int32)], False, color, 4, cv2.LINE_AA)
     for box in boxes:
-        cv2.circle(img, pixel(box), 16, ORANGE, -1, cv2.LINE_AA)
-    for at, c, name in [(bot, BLUE, "B"), (dog, PURPLE, "P")]:
-        x, y = pixel(at)
-        cv2.circle(img, (x,y), 18, c, -1, cv2.LINE_AA)
-        label(img, name, x-7, y+7, .62, (255,255,255), 2)
+        cv2.circle(img, pixel(box), round(PX*RADIUS), ORANGE, -1, cv2.LINE_AA)
+    x,y = pixel(bot)
+    r = round(PX*BOT/2)
+    cv2.rectangle(img,(x-r,y-r),(x+r,y+r),BLUE,-1)
+    label(img,"B",x-6,y+6,.52,(255,255,255),2)
+    center = pixel(dog)
+    draw_petoi(img,center,0)
     if leg.name == "Carry":
         cv2.circle(img, pixel(dog), 20, ORANGE, 5, cv2.LINE_AA)
+    img[:,:640] = cv2.resize(zoom_field(img,center),(640,804))
     label(img, "PAUSED" if paused else leg.name.upper(), 680, 177, .73, GREEN if leg.name == "SOLVED" else INK, 2)
     label(img, f"Action   {leg.step} / {len(plan.moves)}", 680, 217)
+    label(img, f"PocketBot steps   {plan.steps}", 680, 247)
     rescues = sum(m.kind == "rescue" for m in plan.moves)
-    label(img, f"Planned pushes     {len(plan.moves)-rescues}", 680, 277)
-    label(img, f"Petoi rescues         {rescues}", 680, 310)
+    inward = sum(m.inward for m in plan.moves)
+    label(img, f"PocketBot pushes   {len(plan.moves)-rescues}", 680, 277)
+    label(img, f"Petoi   {rescues} lifts ({inward} edge)", 680, 310)
     return img
 
 
 def run(args):
     seed, writer = args.seed, None
+    custom = getattr(args,"custom",None)
     title = "Playground BFS"
     try:
         while True:
-            level = load_level(args.level, seed)
-            plan = solve(level, args.max_states)
+            level = custom or load_level(args.level, seed)
+            prepared = prepare(title,level,args)
+            if prepared is None:
+                return
+            updated, plan = prepared
+            if updated != level:
+                custom = level = updated
             print(plan.status, "| states:", plan.examined, "| seed:", seed, "|", level)
             for i, move in enumerate(plan.moves, 1):
                 print(i, "walk", move.walk, move.kind, move.src, "->", move.dst)
             legs = animate(level, plan)
-            base = board(level, plan, Path(args.level).stem if args.level else seed)
+            name = "Custom" if custom else (Path(args.level).stem if args.level else seed)
+            base = board(level, plan, name)
             if args.record and writer is None:
                 Path("logs").mkdir(exist_ok=True)
                 name = time.strftime("logs/playground_%Y%m%d_%H%M%S.mp4")
@@ -186,10 +213,17 @@ def run(args):
                 else:
                     cv2.imshow(title, frame)
                     key = cv2.waitKey(33) & 255
-                    if key == ord("q") or cv2.getWindowProperty(title, cv2.WND_PROP_VISIBLE) < 1:
+                    if key == ord("q") or not visible(title):
                         return
+                if key in (ord("e"),ord("E")):
+                    from playground_editor import edit
+                    updated = edit(level)
+                    if updated is None:
+                        continue
+                    custom = updated
+                    break
                 if key == ord("r"):
-                    if not args.level:
+                    if not args.level and custom is None:
                         seed = random.randrange(1000000)
                     break
                 if key == ord("n"):
