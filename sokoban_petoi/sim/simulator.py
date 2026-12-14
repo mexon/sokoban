@@ -237,6 +237,15 @@ class SimWorld:
             self._marker_cache[mid] = cv2.cvtColor(m, cv2.COLOR_GRAY2BGR)
         return self._marker_cache[mid]
 
+    def _draw_grid(self, img):
+        self._line(img, [(10, 10), (10, 130)], (32, 32, 32))
+        self._line(img, [(10, 130), (190, 130)], (32, 32, 32))
+        self._line(img, [(190, 130), (190, 10)], (32, 32, 32))
+        self._line(img, [(190, 10), (10, 10)], (32, 32, 32))
+        self._line(img, [(70, 10), (70, 130)], (32, 32, 32))
+        self._line(img, [(130, 10), (130, 130)], (32, 32, 32))
+        self._line(img, [(10, 70), (190, 70)], (32, 32, 32))
+
     def _draw_marker(self, img, mid, x, y, th):
         size = self.cfg.MARKER_SIZE_CM * 1.5   # inkl. weissem Rand
         dst = self.w2i(marker_world_corners(x, y, th, size))
@@ -259,6 +268,10 @@ class SimWorld:
         p = self.w2i(pts_world).astype(np.int32)
         cv2.fillPoly(img, [p], color, cv2.LINE_AA)
 
+    def _line(self, img, pts_world, color):
+        p = self.w2i(pts_world).astype(np.int32)
+        cv2.polylines(img, [p], False, color, cv2.LINE_AA)
+
     def _circle(self, img, x, y, r, color):
         a = np.linspace(0, 2 * np.pi, 24)
         self._poly(img, np.stack([x + r * np.cos(a), y + r * np.sin(a)], 1), color)
@@ -266,8 +279,11 @@ class SimWorld:
     def render(self):
         c = self.cfg
         img = np.full((self.img_h, self.img_w, 3), 70, np.uint8)
+
         self._poly(img, [(-8, -8), (c.FIELD_W + 8, -8), (c.FIELD_W + 8, c.FIELD_H + 8),
-                         (-8, c.FIELD_H + 8)], (190, 190, 185))
+                         (-8, c.FIELD_H + 8)], (220, 220, 220))
+        self._draw_grid(img)
+        
         for mid, (x, y) in c.CORNER_MARKERS.items():
             self._draw_marker(img, mid, x, y, 90.0)
 
