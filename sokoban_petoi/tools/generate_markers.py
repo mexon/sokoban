@@ -14,6 +14,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import argparse
+
 import cv2
 import numpy as np
 
@@ -34,7 +36,9 @@ def label_for(mid):
     if mid == cfg.ID_PETOI:
         return "PETOI (obere Kante = vorne)"
     if mid == cfg.ID_POCKETBOT:
-        return "POCKETBOT"
+        return "POCKETBOT 1"
+    if mid == 11:
+        return "POCKETBOT 2"
     if mid == cfg.SOURCE_CYLINDER_ID:
         return "ZYLINDER (wird getragen)"
     if mid == cfg.TARGET_CYLINDER_ID:
@@ -45,21 +49,45 @@ def label_for(mid):
     return "Zylinder"
 
 
+def size_for(mid):
+    """Groesse des schwarzen Quadrats in cm (pro Objekttyp, siehe config)."""
+    sizes = getattr(cfg, "MARKER_SIZES", None)
+    if not sizes:
+        return cfg.MARKER_SIZE_CM
+    if mid == cfg.ID_PETOI:
+        return sizes["petoi"]
+    if mid == cfg.ID_POCKETBOT or mid in (11, 12):
+        return sizes["pocketbot"]
+    if mid in cfg.CYLINDER_IDS:
+        return sizes["cylinder"]
+    return sizes["corner"]
+
+
 def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--playground", action="store_true",
+                    help="Eckpositionen fuer das 10-cm-Linienraster (petoi_rescue.py)")
+    args = ap.parse_args()
+    if args.playground:
+        from petoi_rescue import setup_geometry
+        setup_geometry(cfg)
     out = "markers"
     os.makedirs(out, exist_ok=True)
     d = get_dictionary(cfg.ARUCO_DICT)
-    ids = [cfg.ID_PETOI, cfg.ID_POCKETBOT, *cfg.CYLINDER_IDS[:4], *cfg.CORNER_MARKERS.keys()]
-    size_px = int(round(cfg.MARKER_SIZE_CM * PX_PER_CM))
+    ids = [cfg.ID_PETOI, cfg.ID_POCKETBOT, 11, *cfg.CYLINDER_IDS[:4], *cfg.CORNER_MARKERS.keys()]
     tiles = []
     for mid in ids:
-        m = marker_image(d, mid, size_px)
-        pad = int(1.0 * PX_PER_CM)              # 1 cm weisser Rand (wichtig!)
+        size_cm = size_for(mid)
+        m = marker_image(d, mid, int(round(size_cm * PX_PER_CM)))
+        pad = int(max(0.5, size_cm / 5) * PX_PER_CM)   # weisser Rand (wichtig, nicht abschneiden!)
         m = cv2.copyMakeBorder(m, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=255)
         cv2.imwrite(os.path.join(out, f"marker_{mid}.png"), m)
         tile = cv2.copyMakeBorder(m, 0, int(0.8 * PX_PER_CM), 0, 0, cv2.BORDER_CONSTANT, value=255)
-        cv2.putText(tile, f"ID {mid}: {label_for(mid)}", (pad, tile.shape[0] - int(0.25 * PX_PER_CM)),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.9, 0, 2, cv2.LINE_AA)
+        tile = cv2.copyMakeBorder(tile, 0, 0, 0, max(0, int(9 * PX_PER_CM) - tile.shape[1]),
+                                  cv2.BORDER_CONSTANT, value=255)
+        cv2.putText(tile, f"ID {mid} ({size_cm:g} cm): {label_for(mid)}",
+                    (pad // 2, tile.shape[0] - int(0.25 * PX_PER_CM)),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.7, 0, 2, cv2.LINE_AA)
         cv2.rectangle(tile, (0, 0), (tile.shape[1] - 1, tile.shape[0] - 1), 180, 1)  # Schnittlinie
         tiles.append(tile)
 
@@ -89,7 +117,9 @@ def main():
         cv2.imwrite(fn, s)
         print("Gespeichert:", fn)
     print(f"\nWICHTIG: Mit 100 % / 'Tatsaechliche Groesse' drucken ({DPI} dpi).")
-    print(f"Das schwarze Quadrat muss {cfg.MARKER_SIZE_CM} cm gross sein.")
+    print("Die Groesse des schwarzen Quadrats steht auf jedem Marker (mit Lineal pruefen).")
+    if args.playground:
+        print("Eckmarker: Mitte jeweils CORNER_OFFSET_CM diagonal ausserhalb der aeussersten Kreuzung.")
 
 
 if __name__ == "__main__":

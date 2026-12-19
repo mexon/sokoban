@@ -1,5 +1,10 @@
 # Assignment 3 – Vision-Based Sokoban mit Petoi und Pocketbot
 
+> **Deutscher Teil (Petoi-Rescue auf dem Linienraster):** siehe
+> [`README_GERMAN_PART.md`](README_GERMAN_PART.md) und
+> [`REPORT_GERMAN_PART.md`](REPORT_GERMAN_PART.md).
+> Schnellstart: `python petoi_rescue.py --sim --from 0,0 --to 2,1`
+
 Komplettes System: Marker-Erkennung → Karte → Pfadplanung → Steuerung des Petoi
 → Greifen → Tragen → Stapeln → Erfolgsprüfung. Mit **Simulator**, damit alles
 ohne Hardware in PyCharm getestet werden kann.

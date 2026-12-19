@@ -1,0 +1,13 @@
+seed,petoi_start,from,to,pocketbot,status,ground_truth_ok,duration_s,placement_error_cm,replans,attempts,safety_stops,collisions,returned_home,reason,det_petoi,det_pocketbot,det_cyl
+1,"15,47,80","0,8","4,4","6,8",SUCCESS,True,21.3,0.43,0,0,0,0,True,Abstand zum Ziel 0.4 cm,1.0,1.0,0.889
+2,"97,47,-31","6,6","4,6","6,0",SUCCESS,True,32.5,0.52,0,0,0,0,True,Abstand zum Ziel 0.5 cm,1.0,1.0,0.933
+3,"59,83,170","2,8","4,4","2,2",SUCCESS,True,34.9,0.71,0,0,0,0,True,Abstand zum Ziel 0.7 cm,1.0,1.0,0.934
+4,"53,18,71","2,8","4,2","0,0",SUCCESS,True,41.8,0.34,0,1,0,0,True,Abstand zum Ziel 0.3 cm,1.0,1.0,0.868
+5,"96,53,-34","0,0","4,2","2,4",SUCCESS,True,23.4,0.53,0,0,0,0,True,Abstand zum Ziel 0.5 cm,1.0,1.0,0.896
+6,"50,86,-50","6,0","4,4","0,0",SUCCESS,True,41.7,0.56,0,0,0,0,True,Abstand zum Ziel 0.6 cm,1.0,1.0,0.94
+7,"55,18,61","6,8","2,2","2,6",SUCCESS,True,37.1,0.77,0,0,0,0,True,Abstand zum Ziel 0.8 cm,1.0,1.0,0.936
+8,"96,50,-48","2,8","4,2","6,8",SUCCESS,True,40.1,0.06,0,0,0,0,True,Abstand zum Ziel 0.1 cm,1.0,1.0,0.928
+9,"65,15,-140","0,4","4,4","6,2",SUCCESS,True,34.1,0.8,0,0,0,0,True,Abstand zum Ziel 0.8 cm,1.0,1.0,0.92
+10,"18,51,114","0,0","4,6","2,4",SUCCESS,True,39.3,0.48,0,0,0,0,True,Abstand zum Ziel 0.5 cm,1.0,0.98,0.927
+11,"16,53,-159","0,4","4,4","6,6",SUCCESS,True,25.4,0.79,0,0,0,0,True,Abstand zum Ziel 0.8 cm,1.0,1.0,0.892
+12,"54,84,-7","0,4","4,2","2,6",SUCCESS,True,24.7,0.71,0,0,0,0,True,Abstand zum Ziel 0.7 cm,1.0,1.0,0.896

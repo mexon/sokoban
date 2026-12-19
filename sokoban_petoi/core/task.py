@@ -43,6 +43,7 @@ class SokobanTask:
         self._waiting = False
         self._wait_since = 0.0
         self.pb_extra = 0.0
+        self.blocked_aborts = 0
 
     def _event(self, t, msg):
         if self.log:
@@ -91,7 +92,8 @@ class SokobanTask:
         self.grid = self._current_grid(tracker)
         rad = c.CARRY_RADIUS if self._carrying() else c.ROBOT_RADIUS
         res = choose_approach(self.grid, (petoi.x, petoi.y), obj_xy, c.PRE_APPROACH_DIST,
-                              escape_radius=rad + c.SAFETY_MARGIN + 6)
+                              escape_radius=rad + c.SAFETY_MARGIN + 6,
+                              reject=self._corridor_rejector(tracker, obj_xy))
         if res is None:
             return False
         p, heading, path = res
@@ -102,21 +104,59 @@ class SokobanTask:
         return True
 
     def _pocketbot_blocks(self, tracker, petoi, t):
-        """True, wenn der Pocketbot zu nah VOR dem Petoi ist (Sicherheitsstopp)."""
+        """True, wenn der Pocketbot im Fahrkorridor VOR dem Petoi steht.
+
+        Korridor = Koerperbreite (+ Pocketbot + Marge) seitlich,
+        Koerper/Greifer + kurze Vorausschau nach vorne.
+        """
         c = self.cfg
         # letzte bekannte Position verwenden: ist der Marker verdeckt
         # (z.B. vom Greifer), nehmen wir vorsichtshalber an, er ist noch da
         pb = tracker.last_known(c.ID_POCKETBOT)
         if pb is None:
             return False
-        rad = c.CARRY_RADIUS if self._carrying() else c.ROBOT_RADIUS
-        d = dist((petoi.x, petoi.y), (pb.x, pb.y))
-        limit = rad + 0.5 * math.hypot(*c.POCKETBOT_SIZE) + c.SAFETY_STOP_MARGIN
-        if self._waiting:
-            limit += 4.0          # Hysterese: erst weiterfahren, wenn deutlich frei
-        ahead = abs(wrap_deg(bearing_deg((petoi.x, petoi.y), (pb.x, pb.y)) - petoi.theta)) \
-            < c.SAFETY_STOP_CONE_DEG
-        return d < limit and ahead
+        th = math.radians(petoi.theta)
+        dx, dy = pb.x - petoi.x, pb.y - petoi.y
+        fwd = dx * math.cos(th) + dy * math.sin(th)
+        lat = -dx * math.sin(th) + dy * math.cos(th)
+        pb_r = 0.5 * math.hypot(*c.POCKETBOT_SIZE)
+        margin = c.SAFETY_STOP_MARGIN + (4.0 if self._waiting else 0.0)   # Hysterese
+        if self.state.startswith("APPROACH"):
+            # gerade Anfahrt (nicht geplant): Greifer + Vorausschau pruefen
+            reach = c.GRIP_OFFSET + c.CYLINDER_RADIUS + c.SAFETY_LOOKAHEAD + pb_r + margin
+        else:
+            # Navigation: der Planer haelt schon Abstand. Nur anhalten, wenn der
+            # Pocketbot naeher kommt als dieser Planungsabstand (er bewegt sich).
+            rad = c.CARRY_RADIUS if self._carrying() else c.ROBOT_RADIUS
+            reach = rad + pb_r + c.SAFETY_MARGIN - 1.0 + (4.0 if self._waiting else 0.0)
+        return 0 < fwd < reach and abs(lat) < c.PETOI_WIDTH / 2 + pb_r + margin
+
+    def _corridor_rejector(self, tracker, obj_xy):
+        """Anfahrtsrichtungen verbieten, bei denen der Pocketbot spaeter im
+        geraden Anfahrtskorridor stehen wuerde (sonst Sicherheitsstopp)."""
+        c = self.cfg
+        pb = tracker.last_known(c.ID_POCKETBOT)
+        if pb is None:
+            return None
+        pb_r = 0.5 * math.hypot(*c.POCKETBOT_SIZE)
+        reach = c.GRIP_OFFSET + c.CYLINDER_RADIUS + c.SAFETY_LOOKAHEAD + pb_r + c.SAFETY_STOP_MARGIN + 1
+        half = c.PETOI_WIDTH / 2 + pb_r + c.SAFETY_STOP_MARGIN + 1
+        stop = c.GRIP_OFFSET + c.APPROACH_STOP_TOL
+
+        def reject(p):
+            dx, dy = obj_xy[0] - p[0], obj_xy[1] - p[1]
+            L = math.hypot(dx, dy)
+            ux, uy = dx / L, dy / L
+            for k in range(6):                       # Posen auf der Anfahrtslinie
+                s = (L - stop) * k / 5
+                qx, qy = p[0] + ux * s, p[1] + uy * s
+                fx, fy = pb.x - qx, pb.y - qy
+                fwd = fx * ux + fy * uy
+                lat = -fx * uy + fy * ux
+                if 0 < fwd < reach and abs(lat) < half:
+                    return True
+            return False
+        return reject
 
     def _safety_check(self, tracker, petoi, t):
         if self._pocketbot_blocks(tracker, petoi, t):
@@ -166,6 +206,19 @@ class SokobanTask:
         if cmd != "forward":
             self._waiting = False
         self._move(cmd)
+
+    def _approach_blocked(self, t, plan_state):
+        """Pocketbot blockiert die gerade Anfahrt: andere Seite versuchen."""
+        self._waiting = False
+        self.blocked_aborts += 1
+        self.pb_extra = self.cfg.POCKETBOT_EXTRA_MARGIN
+        self._move("stop")
+        if self.blocked_aborts >= self.cfg.MAX_BLOCKED_APPROACHES:
+            self.result_reason = "Anfahrt dauerhaft durch Pocketbot blockiert"
+            self._go(t, "FAILED", self.result_reason)
+        else:
+            self.replans += 1
+            self._go(t, plan_state, "(Replan: Anfahrt durch Pocketbot blockiert)")
 
     def _fail_or_retry(self, t, reason):
         self.attempts += 1
@@ -249,6 +302,8 @@ class SokobanTask:
                 return
             cmd = approach_command(c, petoi, (src.x, src.y), c.GRIP_OFFSET + c.APPROACH_STOP_TOL)
             if cmd == "forward" and self._safety_check(tracker, petoi, t):
+                if t - self._wait_since > c.SAFETY_WAIT_REPLAN:
+                    self._approach_blocked(t, "PLAN_PICK")
                 return
             if cmd is None:
                 self._move("stop")
@@ -308,6 +363,8 @@ class SokobanTask:
                 return
             cmd = approach_command(c, petoi, self.target_xy, c.GRIP_OFFSET + c.APPROACH_STOP_TOL)
             if cmd == "forward" and self._safety_check(tracker, petoi, t):
+                if t - self._wait_since > c.SAFETY_WAIT_REPLAN:
+                    self._approach_blocked(t, "PLAN_PLACE")
                 return
             if cmd is None:
                 self._move("stop")
@@ -341,8 +398,9 @@ class SokobanTask:
             d = dist((src_any.x, src_any.y), self.target_xy)
             target_hidden = tracker.get(c.TARGET_CYLINDER_ID, t, 0.3) is None
             if d <= c.STACK_TOL:
-                self.result_reason = (f"Abstand zum Ziel {d:.1f} cm, "
-                                      f"Zielmarker {'verdeckt' if target_hidden else 'sichtbar'}")
+                self.result_reason = f"Abstand zum Ziel {d:.1f} cm"
+                if c.TARGET_CYLINDER_ID >= 0:   # Stapeln: Zielmarker sollte verdeckt sein
+                    self.result_reason += f", Zielmarker {'verdeckt' if target_hidden else 'sichtbar'}"
                 self._go(t, "SUCCESS", self.result_reason)
             else:
                 self._fail_or_retry(t, f"Zylinder {d:.1f} cm neben dem Ziel")

@@ -153,9 +153,14 @@ def plan_path(grid, start, goal, escape_radius):
     return smooth_path(g, raw)
 
 
-def choose_approach(grid, robot_xy, obj_xy, dist, escape_radius, n_candidates=16, n_try=6):
+def choose_approach(grid, robot_xy, obj_xy, dist, escape_radius, n_candidates=16, n_try=6,
+                    reject=None):
     """Sucht eine freie Vorposition im Abstand `dist` um das Objekt und plant
     den kuerzesten Weg dorthin.
+
+    reject(p): optional, True = diese Anfahrtsrichtung nicht verwenden
+    (z.B. weil der Pocketbot im geraden Anfahrtskorridor steht). Sind alle
+    Richtungen verboten, werden sie trotzdem versucht.
 
     Rueckgabe: (vorposition, blickrichtung_grad, pfad) oder None.
     """
@@ -165,6 +170,9 @@ def choose_approach(grid, robot_xy, obj_xy, dist, escape_radius, n_candidates=16
         p = (obj_xy[0] + dist * math.cos(a), obj_xy[1] + dist * math.sin(a))
         if grid.is_free(*p):
             cands.append(p)
+    if reject is not None:
+        good = [p for p in cands if not reject(p)]
+        cands = good or cands
     cands.sort(key=lambda p: math.hypot(p[0] - robot_xy[0], p[1] - robot_xy[1]))
     best = None
     for p in cands[:n_try]:

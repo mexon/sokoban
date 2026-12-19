@@ -23,6 +23,16 @@ FIELD_H = 150.0   # [MESSEN] Hoehe des Feldes (Abstand Marker 40 -> 43)
 ARUCO_DICT = "DICT_4X4_50"      # [TAIWAN]
 MARKER_SIZE_CM = 5.0            # [TAIWAN] Kantenlaenge des schwarzen Quadrats
 
+# Druckgroessen pro Objekt (schwarzes Quadrat, cm) – abgestimmt mit Yoricks
+# Playground-Simulation. Fuer die Positionsberechnung ist die Groesse egal
+# (Homographie), sie wird nur zum Drucken der Marker gebraucht.
+MARKER_SIZES = {
+    "petoi": 5.6,
+    "pocketbot": 2.6,      # Pocketbot ist nur 4.6 x 3.9 cm gross
+    "cylinder": 3.0,       # 5 cm Zylinder -> 3 cm Marker + 1 cm weisser Rand
+    "corner": 5.0,
+}
+
 ID_PETOI = 1
 ID_POCKETBOT = 10               # [TAIWAN]
 CYLINDER_IDS = list(range(20, 30))
@@ -98,7 +108,8 @@ APPROACH_TIMEOUT = 25.0
 REPLAN_DEVIATION = 12.0     # Abweichung vom Pfad in cm
 REPLAN_CHECK_INTERVAL = 0.5
 SAFETY_STOP_MARGIN = 2.0    # Pocketbot naeher als Radien + Marge vor dem Petoi -> anhalten
-SAFETY_STOP_CONE_DEG = 60.0 # nur wenn der Pocketbot in diesem Winkel vor dem Petoi ist
+SAFETY_LOOKAHEAD = 5.0      # Vorausschau vor Koerper/Greifer fuer den Sicherheitsstopp
+MAX_BLOCKED_APPROACHES = 3  # so oft darf die Anfahrt blockiert sein, dann FAILED
 SAFETY_WAIT_REPLAN = 4.0    # nach so langer Wartezeit neu planen
 POCKETBOT_EXTRA_MARGIN = 10.0  # zusaetzlicher Abstand nach einem Replan wegen Pocketbot
 LOST_TIMEOUT = 1.0          # Objekt gilt als verloren nach dieser Zeit
@@ -144,6 +155,15 @@ UDP_ENABLED = True
 UDP_TARGET = ("127.0.0.1", 5005)    # [TAIWAN] wohin die Positionen gesendet werden
 UDP_RATE_HZ = 10.0
 UDP_LISTEN_PORT = 5006              # optional: Pocketbot-Plan empfangen
+
+# ---------------------------------------------------------------------------
+# Petoi-Rescue auf dem Linienraster (petoi_rescue.py)
+# ---------------------------------------------------------------------------
+RESCUE_CMD_PORT = 5007      # hier nimmt der Petoi Befehle vom Solver an
+RESCUE_REPLY_PORT = 5008    # Standard-Antwortport, falls der Absender keinen nennt
+CORNER_OFFSET_CM = 6.0      # [MESSEN] Eckmarker liegen so weit diagonal ausserhalb
+                            # der aeussersten Kreuzungen des Rasters
+RETURN_HOME = True          # Petoi faehrt nach dem Rescue zur Parkposition
 
 # ---------------------------------------------------------------------------
 # Simulator
